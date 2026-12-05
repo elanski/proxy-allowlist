@@ -126,6 +126,86 @@ test('validateSetup: список обязателен везде, кроме gl
   assert.strictEqual(pb.validateSetup({ mode: 'allowlist', proxy, sites: ['a.io'] }).ok, true);
 });
 
+test('оверрайды важнее режима и списка', () => {
+  const cfg = {
+    mode: 'allowlist',
+    proxy: { scheme: 'socks5', host: 'p', port: '1' },
+    sites: ['a.com'],
+    overrides: [{ host: 'b.com', action: 'proxy' }, { host: 'a.com', action: 'direct' }]
+  };
+  const pac = makePac(cfg);
+  assert.strictEqual(pac.query('', 'b.com'), 'SOCKS5 p:1', 'оверрайд proxy поднимает сайт над режимом');
+  assert.strictEqual(pac.query('', 'sub.b.com'), 'SOCKS5 p:1');
+  assert.strictEqual(pac.query('', 'a.com'), 'DIRECT', 'оверрайд direct сильнее списка');
+});
+
+test('резервный прокси добавляется в цепочку', () => {
+  const cfg = {
+    mode: 'allowlist',
+    proxy: { scheme: 'socks5', host: '1.1.1.1', port: '1080' },
+    backup: { scheme: 'http', host: '2.2.2.2', port: '3128' },
+    sites: ['a.com']
+  };
+  const pac = makePac(cfg);
+  assert.strictEqual(pac.query('', 'a.com'), 'SOCKS5 1.1.1.1:1080; PROXY 2.2.2.2:3128');
+});
+
+test('локальная сеть всегда напрямую, даже в режиме «всё»', () => {
+  const pac = makePac({ mode: 'global', proxy: { scheme: 'socks5', host: 'p', port: '1' } });
+  ['localhost', '127.0.0.1', '192.168.1.10', '10.0.0.5', '172.20.3.4', 'nas', 'printer.local']
+    .forEach((h) => assert.strictEqual(pac.query('', h), 'DIRECT', h + ' должен идти напрямую'));
+  assert.strictEqual(pac.query('', 'example.com'), 'SOCKS5 p:1');
+});
+
+test('нестандартные схемы не проксируются', () => {
+  const pac = makePac({ mode: 'global', proxy: { scheme: 'socks5', host: 'p', port: '1' } });
+  assert.strictEqual(pac.query('chrome-extension://abcdef/popup.html', 'abcdef'), 'DIRECT');
+  assert.strictEqual(pac.query('data:text/html,hi', ''), 'DIRECT');
+  assert.strictEqual(pac.query('https://example.com/', 'example.com'), 'SOCKS5 p:1');
+});
+
+test('decide() совпадает с PAC по смыслу', () => {
+  const cfg = {
+    mode: 'blocklist',
+    proxy: { scheme: 'http', host: 'p', port: '3128' },
+    sites: ['ok.com'],
+    overrides: [{ host: 'force.com', action: 'proxy' }]
+  };
+  assert.strictEqual(pb.decide(cfg, 'ok.com').action, 'direct');
+  assert.strictEqual(pb.decide(cfg, 'force.com').action, 'proxy');
+  assert.strictEqual(pb.decide(cfg, 'other.com').action, 'proxy');
+  assert.strictEqual(pb.decide(cfg, 'localhost').action, 'direct');
+
+  const pac = makePac(cfg);
+  ['ok.com', 'force.com', 'other.com', 'localhost', 'sub.other.com'].forEach((h) => {
+    const expected = pb.decide(cfg, h).action === 'proxy' ? 'PROXY p:3128' : 'DIRECT';
+    assert.strictEqual(pac.query('https://' + h + '/', h), expected, h);
+  });
+});
+
+test('быстрый матчинг эквивалентен перебору правил', () => {
+  const sites = ['a.com', '*.b.org', 'deep.sub.c.net', 'x.io', 'pre*suf.ru'];
+  const cfg = { mode: 'allowlist', proxy: { scheme: 'http', host: 'p', port: '1' }, sites: sites };
+  const pac = makePac(cfg);
+  const hosts = ['a.com', 'q.a.com', 'b.org', 'w.b.org', 'deep.sub.c.net', 'other.sub.c.net',
+    'x.io', 'y.x.io', 'premid-suf.ru', 'nomatch.dev', 'a.com.evil.io'];
+
+  hosts.forEach((h) => {
+    const listed = sites.some((p) => pb.matchPattern(h, p));
+    const expected = listed ? 'PROXY p:1' : 'DIRECT';
+    assert.strictEqual(pac.query('https://' + h + '/', h), expected, h);
+  });
+});
+
+test('pacHash стабилен и различает изменения', () => {
+  const a = pb.buildPacScript({ mode: 'allowlist', proxy: { scheme: 'http', host: 'h', port: '1' }, sites: ['a.com'] });
+  const b = pb.buildPacScript({ mode: 'allowlist', proxy: { scheme: 'http', host: 'h', port: '1' }, sites: ['a.com'] });
+  const c = pb.buildPacScript({ mode: 'allowlist', proxy: { scheme: 'http', host: 'h', port: '1' }, sites: ['b.com'] });
+  assert.strictEqual(pb.pacHash(a), pb.pacHash(b));
+  assert.notStrictEqual(pb.pacHash(a), pb.pacHash(c));
+  assert.strictEqual(pb.pacHash(a).length, 8);
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try {

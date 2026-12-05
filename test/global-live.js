@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const CHROME = 'D:/port/Chrome/Chrome/Chrome.exe';
+const CHROME = process.env.CHROME_PATH || 'D:/port/Chrome/Chrome/Chrome.exe';
 const EXT = path.join(__dirname, '..');
 const PORT = 9237;
 const PROXY_PORT = 8901;
@@ -118,7 +118,7 @@ async function waitFor(fn, ms, label) {
     check('режим «Всё»: PAC установлен', settings.mode === 'pac_script' && /PROXY 127\.0\.0\.1:8901/.test(pac), settings.mode);
     const st = await cdp.eval(`chrome.runtime.sendMessage({type:'status'}).then(s => JSON.stringify(s))`);
     check('расширение реально управляет прокси-настройками',
-      /"control":"controlled_by_this_extension"/.test(String(st)) && /v?1\.\d+\.\d+/.test(String(st)),
+      /"control":"controlled_by_this_extension"/.test(String(st)) && /"version":"\d+\.\d+\.\d+"/.test(String(st)),
       String(st).slice(0, 160));
 
     // имитируем устаревший PAC (как от старой версии расширения) — попап должен это поймать

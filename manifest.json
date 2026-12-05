@@ -2,12 +2,16 @@
   "manifest_version": 3,
   "name": "Proxy Allowlist - только выбранные сайты через прокси",
   "short_name": "Proxy Allowlist",
-  "version": "1.4.2",
-  "description": "Прокси-переключатель с тремя режимами: только список, всё кроме списка, весь трафик.",
-  "permissions": ["proxy", "storage", "webRequest", "webRequestAuthProvider"],
+  "version": "2.0.0",
+  "description": "Три режима прокси (только список / кроме списка / всё), профили, правила по хосту, контекстное меню и горячие клавиши.",
+  "permissions": ["proxy", "storage", "webRequest", "webRequestAuthProvider", "contextMenus", "tabs"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   },
   "action": {
     "default_title": "Proxy Allowlist",
@@ -24,6 +28,27 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "commands": {
+    "toggle-enabled": {
+      "suggested_key": { "default": "Alt+P" },
+      "description": "Включить / выключить прокси"
+    },
+    "mode-allowlist": {
+      "suggested_key": { "default": "Alt+1" },
+      "description": "Режим: только список через прокси"
+    },
+    "mode-blocklist": {
+      "suggested_key": { "default": "Alt+2" },
+      "description": "Режим: всё через прокси, кроме списка"
+    },
+    "mode-global": {
+      "description": "Режим: весь трафик через прокси (назначьте клавишу в chrome://extensions/shortcuts)"
+    },
+    "add-current-host": {
+      "suggested_key": { "default": "Alt+Shift+A" },
+      "description": "Добавить текущий сайт в правила"
+    }
   },
   "minimum_chrome_version": "102"
 }

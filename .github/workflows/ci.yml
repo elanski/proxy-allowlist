@@ -1,0 +1,64 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Манифест и обязательные файлы
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          m = json.load(open('manifest.json', encoding='utf-8'))
+          needed = ['manifest.json', 'background.js', 'pac-builder.js', 'apply-core.js',
+                    'popup.html', 'popup.css', 'popup.js', 'options.html', 'options.css', 'options.js',
+                    'icons/icon16.png', 'icons/icon32.png', 'icons/icon48.png', 'icons/icon128.png']
+          missing = [f for f in needed if not os.path.exists(f)]
+          assert not missing, f'нет файлов: {missing}'
+          print('manifest version:', m['version'])
+          EOF
+      - name: Юнит-тесты PAC
+        run: node test/pac.test.js
+
+  live:
+    runs-on: ubuntu-latest
+    needs: unit
+    steps:
+      - uses: actions/checkout@v4
+      - name: Проверить, что Chrome есть
+        run: |
+          set -e
+          for p in google-chrome google-chrome-stable chromium chromium-browser; do
+            if command -v "$p" >/dev/null 2>&1; then echo "CHROME_PATH=$(command -v "$p")" >> "$GITHUB_ENV"; break; fi
+          done
+          test -n "$CHROME_PATH" || (echo "Chrome не найден" && exit 1)
+          "$CHROME_PATH" --version
+      - name: Живые тесты расширения
+        run: |
+          node test/features.js
+          node test/ui-modes.js
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    needs: [unit, live]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Собрать zip
+        run: |
+          zip -r proxy-allowlist.zip manifest.json background.js pac-builder.js apply-core.js \
+            popup.html popup.css popup.js options.html options.css options.js README.md LICENSE icons
+      - name: Приложить к релизу
+        uses: softprops/action-gh-release@v2
+        with:
+          files: proxy-allowlist.zip
