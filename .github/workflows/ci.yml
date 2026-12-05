@@ -35,13 +35,15 @@ jobs:
     needs: unit
     steps:
       - uses: actions/checkout@v4
-      - name: Проверить, что Chrome есть
+      - name: Установить Chrome for Testing
+        id: chrome
+        uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: stable
+      - name: Прописать путь к Chrome
         run: |
-          set -e
-          for p in google-chrome google-chrome-stable chromium chromium-browser; do
-            if command -v "$p" >/dev/null 2>&1; then echo "CHROME_PATH=$(command -v "$p")" >> "$GITHUB_ENV"; break; fi
-          done
-          test -n "$CHROME_PATH" || (echo "Chrome не найден" && exit 1)
+          CHROME_PATH="${{ steps.chrome.outputs.chrome-path }}"
+          echo "CHROME_PATH=$CHROME_PATH" >> "$GITHUB_ENV"
           "$CHROME_PATH" --version
       - name: Живые тесты расширения
         run: |
