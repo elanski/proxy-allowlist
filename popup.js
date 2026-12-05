@@ -484,56 +484,72 @@ function countryLabel(code, name) {
   return c || '';
 }
 
-/**
- * Проверка живости прокси из самого попапа (не зависит от service worker'а).
- * Показывает задержку, exit-IP и страну/город выхода.
- */
-async function testThroughProxy() {
-  const started = Date.now();
-  const run = async (url, ms, parseJson) => {
+function testPac(endpoint) {
+  return 'function FindProxyForURL(url, host) { return ' + JSON.stringify(endpoint) + '; }';
+}
+
+/** Один запрос в geo-сервис: ipinfo.io, при отказе — ipwho.is. */
+async function fetchGeo(timeout) {
+  const run = async (url, ms) => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), ms);
     try {
       const res = await fetch(url, { cache: 'no-store', signal: ctrl.signal });
-      const text = await res.text();
-      return { status: res.status, text: text, json: parseJson ? JSON.parse(text) : null };
+      return JSON.parse(await res.text());
     } finally {
       clearTimeout(timer);
     }
   };
 
-  let ping;
   try {
-    ping = await run('https://www.gstatic.com/generate_204', 9000, false);
-  } catch (e) {
-    const msg = e && e.name === 'AbortError' ? 'таймаут 9 с — соединения нет' : ((e && e.message) || String(e));
-    return { ok: false, error: msg, ms: Date.now() - started };
-  }
-
-  const out = { ok: true, status: ping.status, ms: Date.now() - started, ip: '', country: '', city: '' };
-
-  try {
-    const g = await run('https://ipinfo.io/json', 7000, true);
-    if (g.json && g.json.ip) {
-      out.ip = String(g.json.ip);
-      out.country = countryLabel(g.json.country, '');
-      out.city = g.json.city || '';
+    const j = await run('https://ipinfo.io/json', timeout);
+    if (j && j.ip) {
+      return { ok: true, ip: String(j.ip), country: countryLabel(j.country, ''), city: j.city || '', src: 'ipinfo.io' };
     }
-  } catch (e) { /* пробуем второй сервис */ }
+  } catch (e) { /* второй сервис */ }
 
-  if (!out.ip || !out.country) {
-    try {
-      const g = await run('https://ipwho.is/', 7000, true);
-      const j = g.json || {};
-      if (j.success !== false && j.ip) {
-        out.ip = out.ip || String(j.ip);
-        out.country = out.country || countryLabel(j.country_code, j.country);
-        out.city = out.city || j.city || '';
-      }
-    } catch (e) { /* без гео тоже сойдёт */ }
+  try {
+    const j = await run('https://ipwho.is/', timeout);
+    if (j && j.success !== false && j.ip) {
+      return { ok: true, ip: String(j.ip), country: countryLabel(j.country_code, j.country), city: j.city || '', src: 'ipwho.is' };
+    }
+  } catch (e) { /* нет гео */ }
+
+  return { ok: false, error: 'geo-сервисы не ответили' };
+}
+
+/**
+ * Проверка прокси «как надо»: принудительно гоняем запрос через него,
+ * независимо от выбранного режима, и сравниваем с прямым выходом.
+ * На время проверки (1–2 с) настройки прокси временно переставляются,
+ * после чего возвращаются рабочие.
+ */
+async function testProxyFull(cfg) {
+  const endpoint = proxyEndpoint(cfg.proxy);
+  if (!endpoint) return { ok: false, error: 'прокси не задан (адрес/порт)' };
+
+  const started = Date.now();
+  let direct = { ok: false };
+  let via = { ok: false };
+
+  try {
+    await chrome.proxy.settings.clear({ scope: 'regular' });
+    direct = await fetchGeo(8000);
+
+    await chrome.proxy.settings.set({
+      value: { mode: 'pac_script', pacScript: { data: testPac(endpoint), mandatory: true } },
+      scope: 'regular'
+    });
+    via = await fetchGeo(10000);
+    via.endpoint = endpoint;
+  } catch (e) {
+    via = { ok: false, error: (e && e.message) || String(e), endpoint: endpoint };
+  } finally {
+    await applyProxy(cfg);
   }
 
-  return out;
+  const same = !!(direct.ok && via.ok && direct.ip && via.ip && direct.ip === via.ip);
+  return { ok: !!via.ok, direct: direct, via: via, same: same, ms: Date.now() - started };
 }
 
 /* ---------- события ---------- */
@@ -611,24 +627,27 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   $('proxyTest').addEventListener('click', async () => {
-    showMsg('Проверяю прокси…', '');
+    showMsg('Проверяю через прокси…', '');
     const cfg = collect();
 
-    const mismatch = await appliedMismatch(cfg);
-    if (mismatch) {
-      await applyProxy(cfg);
-      paintStatus(collect());
+    const res = await testProxyFull(cfg);
+
+    if (!res.ok) {
+      showMsg('Прокси не отвечает: ' + ((res.via && res.via.error) || 'неизвестная ошибка'), 'err');
+      return;
     }
 
-    const res = await testThroughProxy();
-    if (res.ok) {
-      const geo = res.country
-        ? ' · ' + res.country + (res.city ? ', ' + res.city : '')
-        : '';
-      const ip = res.ip ? ' · ' + res.ip : '';
-      showMsg('Прокси работает · ' + res.ms + ' мс · HTTP ' + res.status + ip + geo + ' · v' + MY_VERSION, 'ok');
+    const viaStr = res.via.country + (res.via.city ? ', ' + res.via.city : '') + ' · ' + res.via.ip;
+    const dirStr = res.direct.ok
+      ? res.direct.country + (res.direct.city ? ', ' + res.direct.city : '') + ' · ' + res.direct.ip
+      : 'не определить';
+
+    if (res.same) {
+      showMsg('Прокси отвечает, но exit-IP совпадает с прямым (' + viaStr +
+        ') — трафик выходит из той же точки', 'warn');
     } else {
-      showMsg('Прокси не отвечает: ' + ((res && res.error) || 'неизвестная ошибка'), 'err');
+      showMsg('Через прокси: ' + viaStr + ' · напрямую было: ' + dirStr +
+        ' · ' + res.ms + ' мс · v' + MY_VERSION, 'ok');
     }
   });
 

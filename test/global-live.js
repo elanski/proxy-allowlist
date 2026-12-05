@@ -135,13 +135,18 @@ async function waitFor(fn, ms, label) {
       restored.mode);
 
     // кнопка «Проверить прокси» — реальный запрос через прокси
+    const beforeTest = log.length;
     await cdp.eval(`document.getElementById('proxyTest').click()`);
-    await sleep(4000);
+    await sleep(5000);
     const testMsg = await cdp.eval(`document.getElementById('msg').textContent`);
-    check('кнопка проверки прокси подтверждает работу', /Прокси работает/.test(String(testMsg)), String(testMsg).slice(0, 80));
-    check('проверка показывает exit-IP и страну выхода',
-      /\d+\.\d+\.\d+\.\d+/.test(String(testMsg)) && /\([A-Z]{2}\)/.test(String(testMsg)),
-      String(testMsg).slice(0, 120));
+    const viaLog = log.slice(beforeTest);
+    check('проверка реально идёт через прокси (видно в логе прокси)',
+      viaLog.some((l) => /ipinfo\.io|ipwho\.is/.test(l)), viaLog.join(' | ') || 'лог пуст');
+    check('кнопка проверки гоняет трафик через прокси и сравнивает с прямым',
+      /Через прокси|совпадает/.test(String(testMsg)) && (String(testMsg).match(/\d+\.\d+\.\d+\.\d+/g) || []).length >= 1,
+      String(testMsg).slice(0, 140));
+    check('проверка показывает страну выхода',
+      /\([A-Z]{2}\)/.test(String(testMsg)), String(testMsg).slice(0, 120));
 
     // переключение режима при выключенном прокси должно включать его само
     await cdp.eval(`(() => { const en = document.getElementById('enabled'); en.checked = false; en.dispatchEvent(new Event('change', { bubbles: true })); return 1; })()`);

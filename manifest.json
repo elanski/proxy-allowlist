@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Proxy Allowlist - только выбранные сайты через прокси",
   "short_name": "Proxy Allowlist",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Прокси-переключатель с тремя режимами: только список, всё кроме списка, весь трафик.",
   "permissions": ["proxy", "storage", "webRequest", "webRequestAuthProvider"],
   "host_permissions": ["<all_urls>"],
